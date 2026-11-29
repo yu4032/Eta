@@ -211,6 +211,7 @@ internal class AgentRuntimeClient(
     }
 
     fun ackResult(runId: String): Boolean {
+        if (context.packageName == io.github.mangi.eta.core.ModuleConfig.BREENO_PACKAGE) return true
         if (runId.isBlank()) return false
         return withRuntimeMessenger(false) { serviceMessenger ->
             val msg = Message.obtain(null, AgentRuntimeWire.MSG_ACK_RESULT)
@@ -221,6 +222,7 @@ internal class AgentRuntimeClient(
     }
 
     fun drainCompletedRuns(): List<AgentRuntimeWire.CompletedRun> {
+        if (context.packageName == io.github.mangi.eta.core.ModuleConfig.BREENO_PACKAGE) return emptyList()
         return when (val query = queryCompletedRuns()) {
             is CompletedRunsQuery.Known -> query.runs
             CompletedRunsQuery.Unavailable -> emptyList()

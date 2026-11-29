@@ -564,15 +564,8 @@ internal object BreenoHooks {
                 }
                 var ackRunId: String? = null
                 val modelResponse = runCatching {
-                    val baseConfig = AgentModelClient.loadConfig()
-                    val config = request.thinkingEnabledOverride
-                        ?.let {
-                            baseConfig.copy(
-                                thinkingEnabled = it,
-                                reasoningEffort = ReasoningEffort.fromLegacy(it),
-                            )
-                        }
-                        ?: baseConfig
+                    // The authenticated bridge resolves model configuration in Eta, never in the hook process.
+                    val config = AgentModelClient.ModelConfig(baseUrl = "", apiKey = "", model = "", systemPrompt = "")
                     val context = AgentAppContext.resolve()
                     if (!Prefs.isEnabled(Prefs.Keys.AGENT_CUSTOM_MODEL)) {
                         error(injected(

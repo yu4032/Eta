@@ -44,6 +44,7 @@
     <uses-permission android:name="io.github.mangi.eta.permission.CONTROL_ACCESSIBILITY_PROTECTION" />
 
     <queries>
+        <package android:name="com.heytap.speechassist" />
         <package android:name="com.google.android.googlequicksearchbox" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -155,6 +156,10 @@
         <service
             android:name=".agent.runtime.AgentRuntimeService"
             android:exported="false" />
+
+        <service
+            android:name=".agent.runtime.BreenoRuntimeBridgeService"
+            android:exported="true" />
 
         <service
             android:name=".agent.runtime.AgentExecutionService"

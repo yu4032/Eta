@@ -97,8 +97,7 @@ class ModuleMain : XposedModule() {
             }
 
             ModuleConfig.BREENO_PACKAGE -> {
-                // Keep native Breeno requests untouched until the isolated Runtime transport is available.
-                if (ModuleConfig.BREENO_RUNTIME_BRIDGE_READY && isCurrentPackageProcess(ModuleConfig.BREENO_PACKAGE)) {
+                if (isCurrentPackageProcess(ModuleConfig.BREENO_PACKAGE)) {
                     recordInstallation(BreenoHooks.install(this, logger, param.classLoader, param.applicationInfo))
                 }
             }

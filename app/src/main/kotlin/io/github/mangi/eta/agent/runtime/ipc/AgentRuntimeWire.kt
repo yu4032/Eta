@@ -285,8 +285,10 @@ internal object AgentRuntimeWire {
         val createdAt: Long
     )
 
-    fun serviceIntent(): Intent =
-        Intent(ACTION_BIND).setComponent(ComponentName(MODULE_PACKAGE, SERVICE_CLASS))
+    fun serviceIntent(forBreeno: Boolean = false): Intent =
+        Intent(ACTION_BIND).setComponent(ComponentName(MODULE_PACKAGE,
+            if (forBreeno) "io.github.mangi.eta.agent.runtime.BreenoRuntimeBridgeService" else SERVICE_CLASS,
+        ))
 
     private val json = Json {
         ignoreUnknownKeys = true
