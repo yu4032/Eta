@@ -1427,4 +1427,20 @@
   <string name="scheduled_notification_gui_ready_title">排程任務就緒：%1$s</string>
   <string name="scheduled_action_run_now">立即試跑</string>
   <string name="scheduled_action_stop">停止執行</string>
+
+  <string name="injected_app_tool">應用程式工具</string>
+  <string name="injected_breeno_context_unavailable">無法取得小布程序的 Context</string>
+  <string name="injected_breeno_custom_model_disabled">請先在 Eta 設定中啟用「小布自訂模型」</string>
+  <string name="injected_breeno_failed">小布自訂模型呼叫失敗：%1$s</string>
+  <string name="injected_image_cache_limit">圖片參照資料過大，無法安全暫存，請重新選擇圖片或使用遠端圖片連結</string>
+  <string name="injected_image_count_limit">一次最多支援 %1$d 張圖片，請減少圖片數量後再試</string>
+  <string name="injected_image_data_limit">圖片輸入資料超過安全上限，請縮小圖片後再試</string>
+  <string name="injected_image_input_limit">圖片輸入結構超過安全上限，請減少圖片數量或簡化圖片資料後再試</string>
+  <string name="injected_image_unreadable">無法讀取要求中的所有圖片，請重新選擇圖片後再試</string>
+  <string name="injected_reasoning_label">思考</string>
+  <string name="injected_runtime_failed">Agent Runtime 執行失敗</string>
+  <string name="injected_screen_tool">畫面工具</string>
+  <string name="injected_system_tool">系統工具</string>
+  <string name="injected_tool">工具</string>
+  <string name="injected_using_tool">正在使用%1$s</string>
 </resources>

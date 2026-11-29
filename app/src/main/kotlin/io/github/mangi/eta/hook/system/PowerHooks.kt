@@ -9,6 +9,7 @@ import io.github.mangi.eta.core.safeLogType
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Message
 import android.os.SystemClock
@@ -142,6 +143,62 @@ internal object PowerHooks {
         }
 
         val now = SystemClock.uptimeMillis()
+        if (target == PowerAssistantTarget.OEM && binding.packageName == "com.heytap.speechassist") {
+            if (now - lastInterceptUptime <= ModuleConfig.INTERCEPT_DEDUP_WINDOW_MS) {
+                logger.debug { "$source: 命中去重窗口，吞掉重复小布 AIChat 触发" }
+                return LaunchResult.LAUNCHED
+            }
+            val chatIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("aichat://speechassist.heytap.com?input_text=你好，小布")
+            ).apply {
+                setPackage("com.heytap.speechassist")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chatStarted = runCatching {
+                if (HookSupport.resolvesActivity(context, chatIntent)) {
+                    context.startActivity(chatIntent)
+                    true
+                } else false
+            }.getOrElse { throwable ->
+                logger.warnThrottled("${source}_breeno_aichat_failed") {
+                    "$source: 小布 AIChat Deep Link 启动失败，type=${throwable.safeLogType()}"
+                }
+                false
+            }
+            if (chatStarted) {
+                finalizeSuccessfulLaunch(logger, phoneWindowManager, source, now)
+                logger.debug { "$source: 已通过 Deep Link 启动小布 AIChat" }
+                return LaunchResult.LAUNCHED
+            }
+            val explicitIntent = Intent(Intent.ACTION_VIEW).apply {
+                component = android.content.ComponentName(
+                    "com.heytap.speechassist",
+                    "com.heytap.speechassist.aichathome.chat.ui.AIChatActivity"
+                )
+                data = Uri.parse("aichat://speechassist.heytap.com?input_text=你好，小布")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val explicitStarted = runCatching {
+                context.startActivity(explicitIntent)
+                true
+            }.getOrElse { throwable ->
+                logger.warnThrottled("${source}_breeno_aichat_explicit_failed") {
+                    "$source: 小布 AIChat 显式 Activity 启动失败，type=${throwable.safeLogType()}"
+                }
+                false
+            }
+            if (explicitStarted) {
+                finalizeSuccessfulLaunch(logger, phoneWindowManager, source, now)
+                logger.debug { "$source: 已通过显式 Activity 启动小布 AIChat" }
+                return LaunchResult.LAUNCHED
+            }
+            logger.warnThrottled("${source}_breeno_aichat_unavailable") {
+                "$source: 小布 AIChat 入口不可用，回退原逻辑"
+            }
+            return LaunchResult.NOT_HANDLED
+        }
+
         if (now - lastInterceptUptime <= ModuleConfig.INTERCEPT_DEDUP_WINDOW_MS) {
             logger.debug { "$source: 命中去重窗口，直接吞掉重复触发" }
             return LaunchResult.LAUNCHED
