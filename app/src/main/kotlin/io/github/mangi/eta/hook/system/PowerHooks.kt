@@ -9,7 +9,6 @@ import io.github.mangi.eta.core.safeLogType
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Handler
 import android.os.Message
 import android.os.SystemClock
@@ -18,6 +17,7 @@ import io.github.mangi.eta.config.Prefs
 import io.github.libxposed.api.XposedModule
 
 internal object PowerHooks {
+    private const val OPLUS_POWER_SPEECH_SOURCE = 1024
     private const val OEM_ASSISTANT_HAPTIC_EFFECT_ID = 0
     private const val OEM_ASSISTANT_HAPTIC_REASON = "Speech - Long Press"
 
@@ -37,8 +37,43 @@ internal object PowerHooks {
     ): HookInstallation {
         val hooks = HookRegistrar(module, rootLogger, "Power")
         return hooks.install {
-            // 当前机型实测证明 OplusSpeechHandler 是必要路径，目标在热路径即时读取。
+            hookOplusPowerSpeech(hooks, classLoader)
             hookOplusSpeechHandler(hooks, classLoader)
+        }
+    }
+
+    private fun hookOplusPowerSpeech(hooks: HookRegistrar, classLoader: ClassLoader) {
+        val owner = HookSupport.findClassOrNull(classLoader, ModuleConfig.OP_LUS_SPEECH_HANDLER_CLASS)
+            ?.enclosingClass ?: return
+        val method = HookSupport.findMethod(
+            owner, "startSpeech", Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!,
+        ) ?: return // Older firmware can still use the message hook.
+        hooks.intercept(
+            id = "system.oplus-power-start-speech",
+            executable = method,
+            description = "PhoneWindowManagerExtImpl.startSpeech (power only)",
+        ) { chain ->
+            val target = Prefs.powerAssistantTarget()
+            if (chain.getArg(1) != OPLUS_POWER_SPEECH_SOURCE || target != PowerAssistantTarget.ETA) {
+                return@intercept chain.proceed()
+            }
+            val receiver = chain.getThisObject()
+            val pwm = HookSupport.getFieldValue(receiver, "mBase") ?: return@intercept null
+            if (HookSupport.invokeNoArgs(receiver, "isInConfineMode") == true ||
+                HookSupport.invokeNoArgs(pwm, "isUserSetupComplete") != true
+            ) return@intercept null
+            if (HookSupport.getFieldValue(receiver, "mSpeechLongPressHandled") == true) return@intercept null
+            for (field in listOf("mSpeechLongPressHandled", "mClearPowerKeyDownRecord")) {
+                runCatching { HookSupport.findField(owner, field)?.setBoolean(receiver, true) }
+            }
+            val binding = assistantBindingFor(target) ?: return@intercept null
+            launchSelectedAssistant(
+                target, binding, hooks.logger, pwm,
+                HookSupport.getFieldValue(receiver, "mAsynHandler") as? Handler,
+                "OplusPowerSpeech",
+            )
+            null // Explicit Eta selection must never fall through to vendor speech.
         }
     }
 
@@ -76,47 +111,40 @@ internal object PowerHooks {
                 return@intercept chain.proceed()
             }
 
+            // Explicit Eta selection must not launch the vendor assistant on failure.
+            fun fallback(): Any? = if (target == PowerAssistantTarget.ETA) null else chain.proceed()
+
             val handler = chain.getThisObject() as? Handler
             val pwm = resolvePhoneWindowManager(chain.getThisObject())
             if (pwm == null) {
                 logger.warnThrottled("oplus_speech_missing_pwm") {
-                    "OplusSpeechHandler 未能解析 PhoneWindowManager，回退原逻辑"
+                    "OplusSpeechHandler 未能解析 PhoneWindowManager"
                 }
-                return@intercept chain.proceed()
+                return@intercept fallback()
             }
 
-            when (tryLaunchAssistant(
-                target = target,
-                binding = binding,
-                logger = logger,
-                phoneWindowManager = pwm,
-                source = "OplusSpeechHandler"
-            )) {
-                LaunchResult.LAUNCHED -> null
-                LaunchResult.ACTIVITY_FALLBACK_REQUIRED -> {
-                    val activityStarted = tryStartAssistantActivityFallback(
-                        target = target,
-                        binding = binding,
-                        logger = logger,
-                        phoneWindowManager = pwm,
-                        source = "OplusSpeechHandler"
-                    )
-                    // Activity 兜底能处理本次触发，但仍需后台修复首选 voiceinteraction 路径。
-                    scheduleBackgroundRecovery(
-                        handler = handler,
-                        logger = logger,
-                        phoneWindowManager = pwm,
-                        source = "OplusSpeechHandler"
-                    )
-                    if (activityStarted) {
-                        null
-                    } else {
-                        // 当前触发不等待后台修复；所有快速路径失败后立即回退系统默认逻辑。
-                        chain.proceed()
-                    }
-                }
-                LaunchResult.NOT_HANDLED -> chain.proceed()
+            if (launchSelectedAssistant(target, binding, logger, pwm, handler, "OplusSpeechHandler")) {
+                null
+            } else {
+                fallback()
             }
+        }
+    }
+
+    private fun launchSelectedAssistant(
+        target: PowerAssistantTarget,
+        binding: AssistantBinding,
+        logger: ModuleLogger,
+        pwm: Any,
+        handler: Handler?,
+        source: String,
+    ): Boolean = when (tryLaunchAssistant(target, binding, logger, pwm, source)) {
+        LaunchResult.LAUNCHED -> true
+        LaunchResult.NOT_HANDLED -> false
+        LaunchResult.ACTIVITY_FALLBACK_REQUIRED -> {
+            val started = tryStartAssistantActivityFallback(target, binding, logger, pwm, source)
+            scheduleBackgroundRecovery(handler, logger, pwm, source)
+            started
         }
     }
 
@@ -130,75 +158,19 @@ internal object PowerHooks {
         val context = HookSupport.getFieldValue(phoneWindowManager, "mContext") as? Context
         if (context == null) {
             logger.warnThrottled("${source}_missing_context") {
-                "$source 缺少 mContext，回退原逻辑"
+                "$source 缺少 mContext"
             }
             return LaunchResult.NOT_HANDLED
         }
 
         if (!HookSupport.isPackageInstalled(context, binding.packageName)) {
             logger.warnThrottled("${source}_${target.persistedValue}_missing") {
-                "$source: ${binding.displayName} 未安装，回退原逻辑"
+                "$source: ${binding.displayName} 未安装"
             }
             return LaunchResult.NOT_HANDLED
         }
 
         val now = SystemClock.uptimeMillis()
-        if (target == PowerAssistantTarget.OEM && binding.packageName == "com.heytap.speechassist") {
-            if (now - lastInterceptUptime <= ModuleConfig.INTERCEPT_DEDUP_WINDOW_MS) {
-                logger.debug { "$source: 命中去重窗口，吞掉重复小布 AIChat 触发" }
-                return LaunchResult.LAUNCHED
-            }
-            val chatIntent = Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse("aichat://speechassist.heytap.com?input_text=你好，小布")
-            ).apply {
-                setPackage("com.heytap.speechassist")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val chatStarted = runCatching {
-                if (HookSupport.resolvesActivity(context, chatIntent)) {
-                    context.startActivity(chatIntent)
-                    true
-                } else false
-            }.getOrElse { throwable ->
-                logger.warnThrottled("${source}_breeno_aichat_failed") {
-                    "$source: 小布 AIChat Deep Link 启动失败，type=${throwable.safeLogType()}"
-                }
-                false
-            }
-            if (chatStarted) {
-                finalizeSuccessfulLaunch(logger, phoneWindowManager, source, now)
-                logger.debug { "$source: 已通过 Deep Link 启动小布 AIChat" }
-                return LaunchResult.LAUNCHED
-            }
-            val explicitIntent = Intent(Intent.ACTION_VIEW).apply {
-                component = android.content.ComponentName(
-                    "com.heytap.speechassist",
-                    "com.heytap.speechassist.aichathome.chat.ui.AIChatActivity"
-                )
-                data = Uri.parse("aichat://speechassist.heytap.com?input_text=你好，小布")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val explicitStarted = runCatching {
-                context.startActivity(explicitIntent)
-                true
-            }.getOrElse { throwable ->
-                logger.warnThrottled("${source}_breeno_aichat_explicit_failed") {
-                    "$source: 小布 AIChat 显式 Activity 启动失败，type=${throwable.safeLogType()}"
-                }
-                false
-            }
-            if (explicitStarted) {
-                finalizeSuccessfulLaunch(logger, phoneWindowManager, source, now)
-                logger.debug { "$source: 已通过显式 Activity 启动小布 AIChat" }
-                return LaunchResult.LAUNCHED
-            }
-            logger.warnThrottled("${source}_breeno_aichat_unavailable") {
-                "$source: 小布 AIChat 入口不可用，回退原逻辑"
-            }
-            return LaunchResult.NOT_HANDLED
-        }
-
         if (now - lastInterceptUptime <= ModuleConfig.INTERCEPT_DEDUP_WINDOW_MS) {
             logger.debug { "$source: 命中去重窗口，直接吞掉重复触发" }
             return LaunchResult.LAUNCHED
@@ -248,21 +220,16 @@ internal object PowerHooks {
                 now = now,
                 action = Intent.ACTION_VOICE_COMMAND,
             )
-            PowerAssistantTarget.ETA -> {
-                if (!AssistantManager.isAssistantConfigured(context, target)) {
-                    false
-                } else {
-                    startAssistantActivity(
-                        context = context,
-                        binding = binding,
-                        logger = logger,
-                        phoneWindowManager = phoneWindowManager,
-                        source = source,
-                        now = now,
-                        action = Intent.ACTION_ASSIST,
-                    )
-                }
-            }
+            // EtaVoiceAssistActivity can show Eta’s overlay without a default-assistant binding.
+            PowerAssistantTarget.ETA -> startAssistantActivity(
+                context = context,
+                binding = binding,
+                logger = logger,
+                phoneWindowManager = phoneWindowManager,
+                source = source,
+                now = now,
+                action = Intent.ACTION_ASSIST,
+            )
         }
     }
 
@@ -289,7 +256,7 @@ internal object PowerHooks {
             }
         if (!resolves) {
             logger.warnThrottled("${source}_${action}_missing") {
-                "$source: ${binding.displayName} 未暴露 $action，回退原逻辑"
+                "$source: ${binding.displayName} 未暴露 $action"
             }
             return false
         }
@@ -301,7 +268,7 @@ internal object PowerHooks {
             true
         }.getOrElse { throwable ->
             logger.warnThrottled("${source}_${action}_failed") {
-                "$source: $action 启动失败，回退原逻辑，type=${throwable.safeLogType()}"
+                "$source: $action 启动失败，type=${throwable.safeLogType()}"
             }
             false
         }

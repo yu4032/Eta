@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -15,22 +14,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -72,9 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -433,10 +428,7 @@ private fun AssistantTrailingButton(
     }
 }
 
-/**
- * 语音聆听态采用“左侧自适应紧凑状态胶囊 + 右侧双独立圆形悬浮按钮”布局：
- * 空闲聆听时留出中部视野供底部多彩声波舒展，识别出实时文字时胶囊随内容自然向右生长。
- */
+/** ColorOS-inspired listening panel, rendered entirely by Eta. */
 @Composable
 private fun AssistantVoiceEntry(
     speech: EtaSpeechState,
@@ -446,131 +438,63 @@ private fun AssistantVoiceEntry(
     onKeyboard: () -> Unit,
     onFinishSpeech: () -> Unit,
 ) {
-    val pillProgress = remember { Animatable(0f) }
-    val keyboardProgress = remember { Animatable(0f) }
-    val stopProgress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        launch {
-            pillProgress.animateTo(1f, tween(220, easing = ComposerModeEasing))
-        }
-        launch {
-            delay(55)
-            keyboardProgress.animateTo(1f, tween(210, easing = ComposerModeEasing))
-        }
-        launch {
-            delay(100)
-            stopProgress.animateTo(1f, tween(220, easing = ComposerModeEasing))
-        }
-    }
-
-    val hasTranscript = input.text.isNotBlank()
-    val statusLabel = stringResource(
-        if (speech.phase == EtaSpeechPhase.RECOGNIZING) {
-            R.string.voice_recognizing
-        } else {
-            R.string.voice_listening
-        },
+    val label = input.text.toString().takeIf { it.isNotBlank() } ?: stringResource(
+        if (speech.phase == EtaSpeechPhase.RECOGNIZING) R.string.voice_recognizing
+        else R.string.voice_listening,
     )
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Row(
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .graphicsLayer {
-                        val p = pillProgress.value
-                        alpha = p
-                        val s = 0.92f + 0.08f * p
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .animateContentSize(
-                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 480f),
-                    )
-                    .assistantCapsule(
-                        surfaceColor = colors.chipBackground,
-                        strokeColor = colors.chipStroke,
-                        dark = colors.dark,
-                        elevation = AssistantCapsuleElevation.Chip,
-                        interactive = false,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(start = 13.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AssistantVoiceOrb(
-                    phase = speech.phase,
-                    level = speechLevel,
-                    modifier = Modifier.size(22.dp),
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+                .assistantCapsule(
+                    surfaceColor = colors.chipBackground,
+                    strokeColor = colors.chipStroke,
+                    dark = colors.dark,
                 )
-                Spacer(Modifier.width(8.dp))
-                if (hasTranscript) {
-                    Text(
-                        text = input.text.toString(),
-                        fontSize = 14.5.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = colors.inputPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = statusLabel,
-                        transitionSpec = {
-                            (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 3 })
-                                .togetherWith(fadeOut(tween(120)) + slideOutVertically(tween(120)) { -it / 3 })
-                        },
-                        label = "assistant_voice_status_label",
-                    ) { text ->
-                        Text(
-                            text = text,
-                            fontSize = 14.5.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.inputPrimary.copy(alpha = 0.88f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                .animateContentSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = label,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.inputPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                AssistantFloatingRoundButton(
+                    glyphKind = AssistantGlyphKind.Keyboard,
+                    contentDescription = stringResource(R.string.voice_use_keyboard),
+                    surfaceColor = colors.controlSurface,
+                    strokeColor = Color.Transparent,
+                    iconTint = colors.inputPrimary,
+                    dark = colors.dark,
+                    progress = 1f,
+                    enabled = true,
+                    onClick = onKeyboard,
+                )
+                AssistantVoiceOrb(phase = speech.phase, level = speechLevel, modifier = Modifier.size(40.dp))
+                AssistantFloatingRoundButton(
+                    glyphKind = AssistantGlyphKind.Stop,
+                    contentDescription = stringResource(R.string.voice_finish_speech),
+                    surfaceColor = colors.controlSurface,
+                    strokeColor = Color.Transparent,
+                    iconTint = colors.inputPrimary,
+                    dark = colors.dark,
+                    progress = 1f,
+                    enabled = speech.phase != EtaSpeechPhase.RECOGNIZING,
+                    onClick = onFinishSpeech,
+                )
             }
         }
-        AssistantFloatingRoundButton(
-            glyphKind = AssistantGlyphKind.Keyboard,
-            contentDescription = stringResource(R.string.voice_use_keyboard),
-            surfaceColor = colors.chipBackground,
-            strokeColor = colors.chipStroke,
-            iconTint = colors.inputPrimary,
-            dark = colors.dark,
-            progress = keyboardProgress.value,
-            enabled = keyboardProgress.value >= 0.4f,
-            onClick = onKeyboard,
-        )
-        Spacer(Modifier.width(10.dp))
-        AssistantFloatingRoundButton(
-            glyphKind = AssistantGlyphKind.Stop,
-            contentDescription = stringResource(R.string.voice_finish_speech),
-            surfaceColor = colors.accent,
-            strokeColor = Color.Transparent,
-            iconTint = colors.onAccent,
-            dark = colors.dark,
-            progress = stopProgress.value,
-            enabled = stopProgress.value >= 0.4f && speech.phase != EtaSpeechPhase.RECOGNIZING,
-            onClick = onFinishSpeech,
-        )
     }
 }
 
